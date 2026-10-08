@@ -69,6 +69,33 @@ func TestLoadConfigHealthDefaults(t *testing.T) {
 	}
 }
 
+// The checked-in OpenCode Go example config parses and has the expected
+// primary/fallback upstreams and model mappings.
+func TestLoadConfigOpencodeExample(t *testing.T) {
+	c, err := loadConfig("config.opencode.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Mode != "learn" {
+		t.Errorf("mode = %q, want learn", c.Mode)
+	}
+	if len(c.Upstreams) != 2 {
+		t.Fatalf("upstreams = %d, want 2", len(c.Upstreams))
+	}
+	if got := c.Upstreams[0]; got.Name != "opencode" || got.Kind != "openai" || got.APIKeyEnv != "OPENCODE_API_KEY" {
+		t.Errorf("opencode upstream = %+v", got)
+	}
+	if got := c.Upstreams[1]; got.Name != "local" || got.Kind != "ollama" {
+		t.Errorf("ollama upstream = %+v", got)
+	}
+	if c.Upstreams[0].Models["gpt-4o"] != "gpt-4o" {
+		t.Errorf("opencode model mapping = %v, want gpt-4o -> gpt-4o", c.Upstreams[0].Models)
+	}
+	if c.Upstreams[1].Models["gpt-4o"] != "llama3.2" {
+		t.Errorf("ollama model mapping = %v, want gpt-4o -> llama3.2", c.Upstreams[1].Models)
+	}
+}
+
 // waitDecisionLines polls for the decision log to contain n complete lines —
 // the handler writes the decision after the response reaches the client, so
 // an immediate read races it.

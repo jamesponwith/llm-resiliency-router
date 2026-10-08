@@ -1,0 +1,25 @@
+# OpenCode Go + Ollama fallback example config.
+# OpenCode Go speaks the OpenAI API shape, so the upstream kind is openai.
+# Set OPENCODE_API_KEY in your environment; never commit the value.
+# Start in learn mode (default): the router runs the decision loop and logs
+# what it *would* do in decisions.jsonl. Watch that log until the choices look
+# right, then set mode: action to let the router shift traffic.
+mode: learn
+listen: :8484
+decision_log: decisions.jsonl
+upstreams:
+  - name: opencode
+    kind: openai
+    url: https://api.opencode.co
+    api_key_env: OPENCODE_API_KEY
+    models: { "gpt-4o": "gpt-4o" }
+  - name: local
+    kind: ollama
+    url: http://localhost:11434
+    models: { "gpt-4o": "llama3.2" }
+health:
+  eject_after: 3
+  window: 60s
+  degrade_p95: 8s
+  probe_interval: 15s
+  timeout: 30s

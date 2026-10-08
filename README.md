@@ -42,6 +42,22 @@ Or grab a release binary: `./deploy.sh` fetches the latest
 for this platform into `/usr/local/bin` (set `DEPLOY_DIR` to override) and
 restarts the `llm-resiliency-router` systemd unit if one is enabled.
 
+## OpenCode Go + Ollama fallback
+
+`config.opencode.yaml` wires OpenCode Go as the OpenAI-compatible primary and
+a local Ollama instance as the free last-resort failover:
+
+```sh
+export OPENCODE_API_KEY="..."
+go run . -config config.opencode.yaml
+```
+
+Required environment variable: `OPENCODE_API_KEY`. The config starts in
+**learn** mode: watch `decisions.jsonl` until the routing decisions look right,
+then set `mode: action` to let the router shift traffic. Client headers
+`User-Agent` and `X-Opencode-Session` are forwarded verbatim to the upstream so
+provider attribution and session tracking survive the proxy.
+
 ## Modes
 
 The router ships in **learn** mode: the decision engine runs — health cells,
