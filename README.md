@@ -48,15 +48,25 @@ restarts the `llm-resiliency-router` systemd unit if one is enabled.
 a local Ollama instance as the free last-resort failover:
 
 ```sh
-export OPENCODE_API_KEY="..."
+export OPENCODE_API_KEY="<your OpenCode Go key>"
 go run . -config config.opencode.yaml
 ```
 
-Required environment variable: `OPENCODE_API_KEY`. The config starts in
-**learn** mode: watch `decisions.jsonl` until the routing decisions look right,
-then set `mode: action` to let the router shift traffic. Client headers
-`User-Agent` and `X-Opencode-Session` are forwarded verbatim to the upstream so
-provider attribution and session tracking survive the proxy.
+The router binds to loopback and reads the key from `OPENCODE_API_KEY`; do not
+put the key in the YAML file. In OpenCode, point its built-in Go provider at the
+router and select a supported model:
+
+```sh
+OPENCODE_CONFIG_CONTENT='{"provider":{"opencode-go":{"options":{"baseURL":"http://127.0.0.1:8484/v1"}}}}' \
+  opencode run --model opencode-go/kimi-k2.7-code "..."
+```
+
+The example maps `kimi-k2.7-code` and `glm-5.3-flash` to matching OpenCode Go
+models and maps both to local `qwen3-coder:30b` on Ollama. It starts in
+**learn** mode: verify the decision log first, then switch to `mode: action` to
+fail over on upstream 429/5xx/timeout. The proxy preserves `User-Agent` and
+`X-Opencode-Session`, which OpenCode Go uses for client attribution and stable
+session tracking.
 
 ## Modes
 

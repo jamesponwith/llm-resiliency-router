@@ -79,20 +79,25 @@ func TestLoadConfigOpencodeExample(t *testing.T) {
 	if c.Mode != "learn" {
 		t.Errorf("mode = %q, want learn", c.Mode)
 	}
+	if c.Listen != "127.0.0.1:8484" {
+		t.Errorf("listen = %q, want loopback-only binding", c.Listen)
+	}
 	if len(c.Upstreams) != 2 {
 		t.Fatalf("upstreams = %d, want 2", len(c.Upstreams))
 	}
-	if got := c.Upstreams[0]; got.Name != "opencode" || got.Kind != "openai" || got.APIKeyEnv != "OPENCODE_API_KEY" {
-		t.Errorf("opencode upstream = %+v", got)
+	if got := c.Upstreams[0]; got.Name != "opencode-go" || got.Kind != "openai" || got.URL != "https://opencode.ai/zen/go" || got.APIKeyEnv != "OPENCODE_API_KEY" {
+		t.Errorf("OpenCode Go upstream = %+v", got)
 	}
 	if got := c.Upstreams[1]; got.Name != "local" || got.Kind != "ollama" {
 		t.Errorf("ollama upstream = %+v", got)
 	}
-	if c.Upstreams[0].Models["gpt-4o"] != "gpt-4o" {
-		t.Errorf("opencode model mapping = %v, want gpt-4o -> gpt-4o", c.Upstreams[0].Models)
-	}
-	if c.Upstreams[1].Models["gpt-4o"] != "llama3.2" {
-		t.Errorf("ollama model mapping = %v, want gpt-4o -> llama3.2", c.Upstreams[1].Models)
+	for _, model := range []string{"kimi-k2.7-code", "glm-5.3-flash"} {
+		if got := c.Upstreams[0].Models[model]; got != model {
+			t.Errorf("OpenCode Go mapping %q = %q, want identity mapping", model, got)
+		}
+		if got := c.Upstreams[1].Models[model]; got != "qwen3-coder:30b" {
+			t.Errorf("Ollama mapping %q = %q, want qwen3-coder:30b", model, got)
+		}
 	}
 }
 
