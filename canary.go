@@ -66,6 +66,9 @@ func (rt *router) canaryLoop() {
 	t := time.NewTicker(time.Duration(rt.cfg.Canary.Interval))
 	for ; ; <-t.C {
 		for i := range rt.cfg.Upstreams {
+			if !rt.cfg.serves(i, rt.cfg.Canary.Model) {
+				continue // a canary it cannot route would eject a healthy upstream
+			}
 			rt.canaryOne(rt.cfg.Upstreams[i], rt.cells[i])
 		}
 	}

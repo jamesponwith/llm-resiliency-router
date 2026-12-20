@@ -42,10 +42,11 @@ Or grab a release binary: `./deploy.sh` fetches the latest
 for this platform into `/usr/local/bin` (set `DEPLOY_DIR` to override) and
 restarts the `llm-resiliency-router` systemd unit if one is enabled.
 
-## OpenCode Go + Ollama fallback
+## OpenCode Go + Grok + Ollama fallback
 
-`config.opencode.yaml` wires OpenCode Go as the OpenAI-compatible primary and
-a local Ollama instance as the free last-resort failover:
+`config.opencode.yaml` wires OpenCode Go as the OpenAI-compatible primary, the
+Grok subscription (xAI) as the next failover, and a local Ollama instance as the
+free last resort:
 
 ```sh
 export OPENCODE_API_KEY="<your OpenCode Go key>"
@@ -62,7 +63,11 @@ OPENCODE_CONFIG_CONTENT='{"provider":{"opencode-go":{"options":{"baseURL":"http:
 ```
 
 The example maps `kimi-k2.7-code` and `glm-5.3-flash` to matching OpenCode Go
-models and maps both to local `qwen3-coder:30b` on Ollama. It starts in
+models, to `grok-4.7` on xAI, and to local `qwen3-coder:30b` on Ollama. A
+request for `grok-4.7` goes straight to xAI: once any upstream maps a model,
+only upstreams that map it are tried. xAI authenticates with the Grok login
+OpenCode already stored (`opencode auth login`, xAI); the router refreshes that
+token in place and never copies it into config. It starts in
 **learn** mode: verify the decision log first, then switch to `mode: action` to
 fail over on upstream 429/5xx/timeout. The proxy preserves `User-Agent` and
 `X-Opencode-Session`, which OpenCode Go uses for client attribution and stable

@@ -33,16 +33,25 @@ type Upstream struct {
 	Models    map[string]string `yaml:"models"` // requested-model → provider-model
 }
 
-// serves reports whether this upstream can take a requested model. An empty
-// map preserves older configs that accept whatever the client asks for. A
-// declared map is the routing table: Grok does not get sent to OpenCode Go,
-// and an OpenCode alias does not get sent to an upstream that cannot map it.
-func (u Upstream) serves(model string) bool {
+// serves reports whether upstream i can take a requested model. A model some
+// upstream maps is "claimed": it goes only to upstreams that map it, in config
+// order, so grok skips OpenCode Go and a kimi→grok entry puts xAI in kimi's
+// failover chain. Unclaimed models, and upstreams with no map, pass through
+// unchanged, so alias-only and older configs keep working.
+func (c *Config) serves(i int, model string) bool {
+	u := c.Upstreams[i]
 	if model == "" || len(u.Models) == 0 {
 		return true
 	}
-	_, ok := u.Models[model]
-	return ok
+	if _, ok := u.Models[model]; ok {
+		return true
+	}
+	for _, o := range c.Upstreams {
+		if _, ok := o.Models[model]; ok {
+			return false
+		}
+	}
+	return true
 }
 
 type HealthConfig struct {
@@ -166,7 +175,7 @@ func newRouter(c *Config) *router {
 // callers must actually send to the returned index.
 func (rt *router) nextAllowed(start int, model string) int {
 	for j := start; j < len(rt.cfg.Upstreams); j++ {
-		if !rt.cfg.Upstreams[j].serves(model) {
+		if !rt.cfg.serves(j, model) {
 			continue
 		}
 		if rt.cells[j].Allow() {
@@ -226,7 +235,7 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := 0; i < len(c.Upstreams); i++ {
 		u, cell := c.Upstreams[i], rt.cells[i]
-		if !u.serves(meta.Model) {
+		if !c.serves(i, meta.Model) {
 			events = append(events, "skip:"+u.Name+"(model)")
 			continue
 		}
