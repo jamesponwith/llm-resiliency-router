@@ -7,7 +7,6 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"os"
 )
 
 const chatPath = "/v1/chat/completions"
@@ -49,8 +48,12 @@ func (passthrough) roundTrip(c *http.Client, r *http.Request, u Upstream, body [
 	}
 	out.URL.RawQuery = r.URL.RawQuery
 	out.Header = r.Header.Clone()
-	if u.APIKeyEnv != "" {
-		out.Header.Set("Authorization", "Bearer "+os.Getenv(u.APIKeyEnv))
+	tok, err := bearerFor(u)
+	if err != nil {
+		return nil, err
+	}
+	if tok != "" {
+		out.Header.Set("Authorization", "Bearer "+tok)
 	}
 	return c.Do(out)
 }
