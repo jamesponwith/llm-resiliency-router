@@ -1,6 +1,10 @@
-# OpenCode Go + Ollama fallback example config.
+# OpenCode Go subscription, with Ollama as a cold last resort.
 # OpenCode Go speaks the OpenAI API shape, so the upstream kind is openai.
-# Set OPENCODE_API_KEY in your environment; never commit the value.
+# Set OPENCODE_API_KEY in the router process only; never commit the value.
+# Do not start Ollama for normal fleet work. The local upstream is mapped so
+# action mode has a destination after an OpenCode Go 429/5xx, and it stays
+# unreachable until someone explicitly starts it for that outage.
+# Claude Max and the OpenAI/Codex subscription stay in their own CLIs.
 # Start in learn mode (default): the router runs the decision loop and logs
 # what it *would* do in decisions.jsonl. Watch that log until the choices look
 # right, then set mode: action to let the router shift traffic.
