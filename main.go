@@ -234,7 +234,7 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					rt.m.hedgeWon.Inc()
 				}
 				werr := adapterFor(wu).writeResponse(w, res.resp, meta)
-				wcell.Record(res.dur, werr != nil)
+				wcell.Record(res.dur, werr != nil && r.Context().Err() == nil)
 				rt.m.requests.WithLabelValues(wu.Name, "ok").Inc()
 				rt.m.duration.WithLabelValues(wu.Name).Observe(res.dur.Seconds())
 				slog.Info("proxied", "upstream", wu.Name, "cell", wcell.State().String(),
@@ -259,7 +259,8 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 			events = append(events, "client_cancelled:"+u.Name)
 			slog.Debug("client cancelled upstream request", "upstream", u.Name, "path", r.URL.Path)
-			logDec("", 0)
+			cell.Release()
+			logDec(u.Name, 0)
 			return
 		}
 		if err != nil || resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
@@ -291,7 +292,7 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		werr := a.writeResponse(w, resp, meta)
-		cell.Record(time.Since(tryStart), werr != nil)
+		cell.Record(time.Since(tryStart), werr != nil && r.Context().Err() == nil)
 		rt.m.requests.WithLabelValues(u.Name, "ok").Inc()
 		rt.m.duration.WithLabelValues(u.Name).Observe(time.Since(tryStart).Seconds())
 		slog.Info("proxied", "upstream", u.Name, "cell", cell.State().String(),

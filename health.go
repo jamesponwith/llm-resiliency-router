@@ -61,6 +61,16 @@ func (c *Cell) Allow() bool {
 	return false
 }
 
+// Release frees a half-open probe slot without recording an outcome, for a
+// request that ended for reasons that say nothing about the upstream.
+// ponytail: not owner-checked — a non-probe cancel can free an in-flight
+// probe's slot and admit a second probe; add a probe token if that matters.
+func (c *Cell) Release() {
+	c.mu.Lock()
+	c.probing = false
+	c.mu.Unlock()
+}
+
 func (c *Cell) Record(latency time.Duration, hard bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
