@@ -247,6 +247,68 @@ func TestClientCancellationDoesNotAffectUpstreamHealth(t *testing.T) {
 	}
 }
 
+// A cancelled half-open probe must give the probe slot back, or the
+// upstream stays locked out until a canary happens to run.
+func TestClientCancelledProbeReleasesSlot(t *testing.T) {
+	health := testHealth()
+	health.EjectAfter = 1
+	health.ProbeInterval = Duration(time.Nanosecond)
+	rt := newRouter(&Config{
+		Mode:      "action",
+		Upstreams: []Upstream{{Name: "primary", URL: "http://127.0.0.1:1"}},
+		Health:    health,
+	})
+	rt.cells[0].Record(0, true) // eject
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodPost, chatPath, strings.NewReader(`{"model":"m"}`)).WithContext(ctx)
+	rt.ServeHTTP(httptest.NewRecorder(), req)
+
+	if !rt.cells[0].Allow() {
+		t.Error("probe slot still held after the client cancelled the probe")
+	}
+}
+
+// The common cancel: the user interrupts a stream after it started.
+func TestClientCancelMidStreamIsNotUpstreamFailure(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "decisions.jsonl")
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "data: one\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done() // stream until the proxy hangs up
+	}))
+	defer fake.Close()
+	health := testHealth()
+	health.EjectAfter = 1
+	rt := newRouter(&Config{
+		Mode:        "action",
+		DecisionLog: logPath,
+		Upstreams:   []Upstream{{Name: "primary", URL: fake.URL}},
+		Health:      health,
+	})
+	srv := httptest.NewServer(rt)
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, "POST", srv.URL+chatPath, strings.NewReader(`{"model":"m"}`))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bufio.NewReader(resp.Body).ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	resp.Body.Close()
+	waitDecisionLines(t, logPath, 1) // logged after the outcome is recorded
+
+	if got := rt.cells[0].State(); got != Healthy {
+		t.Errorf("primary state = %s, want healthy after the client hung up mid-stream", got)
+	}
+}
+
 func TestRateLimitStillFailsOver(t *testing.T) {
 	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusTooManyRequests)
