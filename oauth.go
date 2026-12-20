@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -16,6 +17,9 @@ import (
 const xaiPublicClientID = "b1a00492-073a-47ea-816f-4c329264a828"
 
 const xaiTokenURL = "https://auth.x.ai/oauth2/token"
+
+// A hung token endpoint must fail, not hold oauthMu forever.
+var oauthClient = &http.Client{Timeout: 10 * time.Second}
 
 type OAuth struct {
 	Provider string `yaml:"provider"`
@@ -82,6 +86,8 @@ func bearerFor(u Upstream) (string, error) {
 
 func xaiAccessToken(cfg OAuth) (string, error) {
 	key := cfg.Store + "\x00" + cfg.Provider
+	// ponytail: one global lock held across the refresh round-trip (bounded by
+	// oauthClient's timeout); per-store singleflight if refresh latency hurts.
 	oauthMu.Lock()
 	defer oauthMu.Unlock()
 	if tok, ok := oauthCache[key]; ok && time.Until(tok.expires) > 2*time.Minute && tok.access != "" {
@@ -96,8 +102,11 @@ func xaiAccessToken(cfg OAuth) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		// Cache before persisting: xAI may have rotated the refresh token, and
+		// dropping it on a failed write would lock OpenCode out too.
+		oauthCache[key] = tok
 		if err := writeOAuth(cfg.Store, cfg.Provider, tok); err != nil {
-			return "", err
+			slog.Warn("oauth store not updated; using refreshed token from memory", "store", cfg.Store, "err", err)
 		}
 	}
 	oauthCache[key] = tok
@@ -139,7 +148,7 @@ func refreshXAI(cfg OAuth, refresh string) (oauthToken, error) {
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := oauthClient.Do(req)
 	if err != nil {
 		return oauthToken{}, err
 	}

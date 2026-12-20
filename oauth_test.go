@@ -88,3 +88,34 @@ func TestOAuthRefreshAttachesBearerAndSkipsUnmappedUpstream(t *testing.T) {
 		t.Errorf("refresh token was not preserved")
 	}
 }
+
+// A refresh that succeeds but cannot be persisted must still be used: xAI may
+// have rotated the refresh token, and discarding it locks out OpenCode too.
+func TestOAuthRefreshSurvivesUnwritableStore(t *testing.T) {
+	refreshes := 0
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		refreshes++
+		io.WriteString(w, `{"access_token":"fresh-access","refresh_token":"rotated","expires_in":3600}`)
+	}))
+	defer tokenSrv.Close()
+	dir := t.TempDir()
+	store := filepath.Join(dir, "auth.json")
+	if err := os.WriteFile(store, []byte(`{"xai":{"type":"oauth","access":"","refresh":"r1","expires":1}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil { // temp file + rename now fail
+		t.Fatal(err)
+	}
+	defer os.Chmod(dir, 0o700)
+
+	cfg := OAuth{Provider: "xai", Store: store, ClientID: "c", TokenURL: tokenSrv.URL}
+	for i := 0; i < 2; i++ {
+		tok, err := xaiAccessToken(cfg)
+		if err != nil || tok != "fresh-access" {
+			t.Fatalf("call %d: token = %q, err = %v; want the refreshed token", i, tok, err)
+		}
+	}
+	if refreshes != 1 {
+		t.Errorf("refreshed %d times, want 1 (the new token must be cached)", refreshes)
+	}
+}
