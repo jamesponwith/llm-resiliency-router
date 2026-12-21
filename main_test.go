@@ -69,6 +69,38 @@ func TestLoadConfigHealthDefaults(t *testing.T) {
 	}
 }
 
+// The checked-in OpenCode Go example config parses and has the expected
+// primary/fallback upstreams and model mappings.
+func TestLoadConfigOpencodeExample(t *testing.T) {
+	c, err := loadConfig("config.opencode.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Mode != "learn" {
+		t.Errorf("mode = %q, want learn", c.Mode)
+	}
+	if c.Listen != "127.0.0.1:8484" {
+		t.Errorf("listen = %q, want loopback-only binding", c.Listen)
+	}
+	if len(c.Upstreams) != 2 {
+		t.Fatalf("upstreams = %d, want 2", len(c.Upstreams))
+	}
+	if got := c.Upstreams[0]; got.Name != "opencode-go" || got.Kind != "openai" || got.URL != "https://opencode.ai/zen/go" || got.APIKeyEnv != "OPENCODE_API_KEY" {
+		t.Errorf("OpenCode Go upstream = %+v", got)
+	}
+	if got := c.Upstreams[1]; got.Name != "local" || got.Kind != "ollama" {
+		t.Errorf("ollama upstream = %+v", got)
+	}
+	for _, model := range []string{"kimi-k2.7-code", "glm-5.3-flash"} {
+		if got := c.Upstreams[0].Models[model]; got != model {
+			t.Errorf("OpenCode Go mapping %q = %q, want identity mapping", model, got)
+		}
+		if got := c.Upstreams[1].Models[model]; got != "qwen3-coder:30b" {
+			t.Errorf("Ollama mapping %q = %q, want qwen3-coder:30b", model, got)
+		}
+	}
+}
+
 // waitDecisionLines polls for the decision log to contain n complete lines —
 // the handler writes the decision after the response reaches the client, so
 // an immediate read races it.

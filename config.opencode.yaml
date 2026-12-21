@@ -1,0 +1,33 @@
+# OpenCode Go subscription, with Ollama as a cold last resort.
+# OpenCode Go speaks the OpenAI API shape, so the upstream kind is openai.
+# Set OPENCODE_API_KEY in the router process only; never commit the value.
+# Do not start Ollama for normal fleet work. The local upstream is mapped so
+# action mode has a destination after an OpenCode Go 429/5xx, and it stays
+# unreachable until someone explicitly starts it for that outage.
+# Claude Max and the OpenAI/Codex subscription stay in their own CLIs.
+# Start in learn mode (default): the router runs the decision loop and logs
+# what it *would* do in decisions.jsonl. Watch that log until the choices look
+# right, then set mode: action to let the router shift traffic.
+mode: learn
+listen: 127.0.0.1:8484
+decision_log: decisions.jsonl
+upstreams:
+  - name: opencode-go
+    kind: openai
+    url: https://opencode.ai/zen/go
+    api_key_env: OPENCODE_API_KEY
+    models:
+      kimi-k2.7-code: kimi-k2.7-code
+      glm-5.3-flash: glm-5.3-flash
+  - name: local
+    kind: ollama
+    url: http://localhost:11434
+    models:
+      kimi-k2.7-code: qwen3-coder:30b
+      glm-5.3-flash: qwen3-coder:30b
+health:
+  eject_after: 3
+  window: 60s
+  degrade_p95: 8s
+  probe_interval: 15s
+  timeout: 30s
