@@ -188,7 +188,20 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
 	var events []string
 	logDec := func(chose string, status int) {
-		rt.dlog.write(decision{Mode: c.Mode, Path: r.URL.Path, Chose: chose,
+		providerModel := ""
+		if chose != "" {
+			for _, upstream := range c.Upstreams {
+				if upstream.Name != chose {
+					continue
+				}
+				providerModel = upstream.Models[meta.Model]
+				if providerModel == "" {
+					providerModel = meta.Model
+				}
+				break
+			}
+		}
+		rt.dlog.write(decision{Mode: c.Mode, Path: r.URL.Path, Model: meta.Model, ProviderModel: providerModel, Chose: chose,
 			Status: status, DurMS: time.Since(start).Milliseconds(), Events: events})
 	}
 	for i := 0; i < len(c.Upstreams); i++ {
@@ -221,7 +234,7 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					rt.m.hedgeWon.Inc()
 				}
 				werr := adapterFor(wu).writeResponse(w, res.resp, meta)
-				wcell.Record(res.dur, werr != nil)
+				wcell.Record(res.dur, werr != nil && r.Context().Err() == nil)
 				rt.m.requests.WithLabelValues(wu.Name, "ok").Inc()
 				rt.m.duration.WithLabelValues(wu.Name).Observe(res.dur.Seconds())
 				slog.Info("proxied", "upstream", wu.Name, "cell", wcell.State().String(),
@@ -234,6 +247,22 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a := adapterFor(u)
 		tryStart := time.Now()
 		resp, err := a.roundTrip(rt.client, r, u, body, meta)
+		if err != nil && r.Context().Err() != nil {
+			// OpenCode and other agentic clients may cancel an auxiliary or
+			// superseded request after they already have the answer they need.
+			// That is client behavior, not evidence this upstream is unhealthy;
+			// counting it would eventually eject a healthy subscription in action
+			// mode. A timeout from rt.client leaves the parent request context live
+			// and still follows the normal failure path below.
+			if resp != nil && resp.Body != nil {
+				_ = resp.Body.Close()
+			}
+			events = append(events, "client_cancelled:"+u.Name)
+			slog.Debug("client cancelled upstream request", "upstream", u.Name, "path", r.URL.Path)
+			cell.Release()
+			logDec(u.Name, 0)
+			return
+		}
 		if err != nil || resp.StatusCode >= 500 || resp.StatusCode == http.StatusTooManyRequests {
 			status := 0
 			if resp != nil {
@@ -263,7 +292,7 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		werr := a.writeResponse(w, resp, meta)
-		cell.Record(time.Since(tryStart), werr != nil)
+		cell.Record(time.Since(tryStart), werr != nil && r.Context().Err() == nil)
 		rt.m.requests.WithLabelValues(u.Name, "ok").Inc()
 		rt.m.duration.WithLabelValues(u.Name).Observe(time.Since(tryStart).Seconds())
 		slog.Info("proxied", "upstream", u.Name, "cell", cell.State().String(),

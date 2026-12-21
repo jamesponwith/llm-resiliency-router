@@ -13,13 +13,15 @@ import (
 // would_skip/would_failover_from in learn mode, each with the cell state or
 // status that drove it.
 type decision struct {
-	TS     string   `json:"ts"`
-	Mode   string   `json:"mode"`
-	Path   string   `json:"path"`
-	Chose  string   `json:"chose"`
-	Status int      `json:"status"`
-	DurMS  int64    `json:"dur_ms"`
-	Events []string `json:"events,omitempty"`
+	TS            string   `json:"ts"`
+	Mode          string   `json:"mode"`
+	Path          string   `json:"path"`
+	Model         string   `json:"model,omitempty"`
+	ProviderModel string   `json:"provider_model,omitempty"`
+	Chose         string   `json:"chose"`
+	Status        int      `json:"status"`
+	DurMS         int64    `json:"dur_ms"`
+	Events        []string `json:"events,omitempty"`
 }
 
 type decisionLog struct {

@@ -243,6 +243,136 @@ func TestFailover(t *testing.T) {
 	}
 }
 
+func TestClientCancellationDoesNotAffectUpstreamHealth(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "decisions.jsonl")
+	health := testHealth()
+	health.EjectAfter = 1
+	rt := newRouter(&Config{
+		Mode:        "action",
+		DecisionLog: logPath,
+		Upstreams:   []Upstream{{Name: "primary", URL: "http://127.0.0.1:1"}, {Name: "backup", URL: "http://127.0.0.1:2"}},
+		Health:      health,
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodPost, chatPath, strings.NewReader(`{"model":"m"}`)).WithContext(ctx)
+	resp := httptest.NewRecorder()
+	rt.ServeHTTP(resp, req)
+
+	if got := rt.cells[0].State(); got != Healthy {
+		t.Errorf("primary state = %s, want healthy after a client cancellation", got)
+	}
+	if got := rt.cells[1].State(); got != Healthy {
+		t.Errorf("backup state = %s, want healthy after a client cancellation", got)
+	}
+	lines := waitDecisionLines(t, logPath, 1)
+	var dec decision
+	if err := json.Unmarshal([]byte(lines[0]), &dec); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(dec.Events, " "), "client_cancelled:primary") {
+		t.Errorf("events = %v, want client_cancelled:primary", dec.Events)
+	}
+	if strings.Contains(strings.Join(dec.Events, " "), "failover_from:") || strings.Contains(strings.Join(dec.Events, " "), "would_failover_from:") {
+		t.Errorf("client cancellation was recorded as an upstream failure: %v", dec.Events)
+	}
+}
+
+// A cancelled half-open probe must give the probe slot back, or the
+// upstream stays locked out until a canary happens to run.
+func TestClientCancelledProbeReleasesSlot(t *testing.T) {
+	health := testHealth()
+	health.EjectAfter = 1
+	health.ProbeInterval = Duration(time.Nanosecond)
+	rt := newRouter(&Config{
+		Mode:      "action",
+		Upstreams: []Upstream{{Name: "primary", URL: "http://127.0.0.1:1"}},
+		Health:    health,
+	})
+	rt.cells[0].Record(0, true) // eject
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequest(http.MethodPost, chatPath, strings.NewReader(`{"model":"m"}`)).WithContext(ctx)
+	rt.ServeHTTP(httptest.NewRecorder(), req)
+
+	if !rt.cells[0].Allow() {
+		t.Error("probe slot still held after the client cancelled the probe")
+	}
+}
+
+// The common cancel: the user interrupts a stream after it started.
+func TestClientCancelMidStreamIsNotUpstreamFailure(t *testing.T) {
+	logPath := filepath.Join(t.TempDir(), "decisions.jsonl")
+	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, "data: one\n\n")
+		w.(http.Flusher).Flush()
+		<-r.Context().Done() // stream until the proxy hangs up
+	}))
+	defer fake.Close()
+	health := testHealth()
+	health.EjectAfter = 1
+	rt := newRouter(&Config{
+		Mode:        "action",
+		DecisionLog: logPath,
+		Upstreams:   []Upstream{{Name: "primary", URL: fake.URL}},
+		Health:      health,
+	})
+	srv := httptest.NewServer(rt)
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	req, _ := http.NewRequestWithContext(ctx, "POST", srv.URL+chatPath, strings.NewReader(`{"model":"m"}`))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := bufio.NewReader(resp.Body).ReadString('\n'); err != nil {
+		t.Fatal(err)
+	}
+	cancel()
+	resp.Body.Close()
+	waitDecisionLines(t, logPath, 1) // logged after the outcome is recorded
+
+	if got := rt.cells[0].State(); got != Healthy {
+		t.Errorf("primary state = %s, want healthy after the client hung up mid-stream", got)
+	}
+}
+
+func TestRateLimitStillFailsOver(t *testing.T) {
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer primary.Close()
+	backup := httptest.NewServer(chaos.Handler("backup", chaos.Profile{}))
+	defer backup.Close()
+
+	cfg := &Config{
+		Mode:      "action",
+		Upstreams: []Upstream{{Name: "primary", URL: primary.URL}, {Name: "backup", URL: backup.URL}},
+		Health:    testHealth(),
+	}
+	srv := httptest.NewServer(handler(cfg))
+	defer srv.Close()
+
+	resp, err := http.Post(srv.URL+chatPath, "application/json", strings.NewReader(`{"model":"m"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Model string `json:"model"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusOK || out.Model != "backup" {
+		t.Fatalf("status=%d model=%q, want 200 from backup after upstream 429", resp.StatusCode, out.Model)
+	}
+}
+
 // Component test: after eject_after consecutive failures the primary stops
 // receiving traffic entirely (no probes: interval is 1h in testHealth).
 func TestEjectionStopsTraffic(t *testing.T) {
@@ -347,8 +477,11 @@ func TestActionModeDecisionLog(t *testing.T) {
 	cfg := &Config{
 		Mode:        "action",
 		DecisionLog: logPath,
-		Upstreams:   []Upstream{{Name: "primary", URL: down.URL}, {Name: "backup", URL: backup.URL}},
-		Health:      testHealth(),
+		Upstreams: []Upstream{
+			{Name: "primary", URL: down.URL},
+			{Name: "backup", URL: backup.URL, Models: map[string]string{"m": "backup-model"}},
+		},
+		Health: testHealth(),
 	}
 	srv := httptest.NewServer(handler(cfg))
 	defer srv.Close()
@@ -367,6 +500,9 @@ func TestActionModeDecisionLog(t *testing.T) {
 	}
 	if dec.Mode != "action" || dec.Chose != "backup" || dec.Status != 200 {
 		t.Errorf("decision = %+v, want action/backup/200", dec)
+	}
+	if dec.Model != "m" || dec.ProviderModel != "backup-model" {
+		t.Errorf("decision models = %q/%q, want requested m and provider backup-model", dec.Model, dec.ProviderModel)
 	}
 	if !strings.Contains(strings.Join(dec.Events, " "), "failover_from:primary") {
 		t.Errorf("events = %v, want failover_from:primary", dec.Events)
