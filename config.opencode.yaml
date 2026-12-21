@@ -1,9 +1,13 @@
-# OpenCode Go subscription, with Ollama as a cold last resort.
+# OpenCode Go subscription, then the Grok subscription, with Ollama as a cold
+# last resort. Failover follows upstream order among upstreams that map the
+# requested model; a model only xAI maps (grok-4.7) skips OpenCode Go.
 # OpenCode Go speaks the OpenAI API shape, so the upstream kind is openai.
 # Set OPENCODE_API_KEY in the router process only; never commit the value.
 # Do not start Ollama for normal fleet work. The local upstream is mapped so
 # action mode has a destination after an OpenCode Go 429/5xx, and it stays
 # unreachable until someone explicitly starts it for that outage.
+# xAI uses the Grok OAuth login OpenCode already holds
+# (~/.local/share/opencode/auth.json); the router refreshes it, never copies it.
 # Claude Max and the OpenAI/Codex subscription stay in their own CLIs.
 # Start in learn mode (default): the router runs the decision loop and logs
 # what it *would* do in decisions.jsonl. Watch that log until the choices look
@@ -19,6 +23,15 @@ upstreams:
     models:
       kimi-k2.7-code: kimi-k2.7-code
       glm-5.3-flash: glm-5.3-flash
+  - name: xai
+    kind: openai
+    url: https://api.x.ai
+    oauth:
+      provider: xai
+    models:
+      grok-4.7: grok-4.7
+      kimi-k2.7-code: grok-4.7
+      glm-5.3-flash: grok-4.7
   - name: local
     kind: ollama
     url: http://localhost:11434

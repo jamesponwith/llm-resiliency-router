@@ -82,20 +82,31 @@ func TestLoadConfigOpencodeExample(t *testing.T) {
 	if c.Listen != "127.0.0.1:8484" {
 		t.Errorf("listen = %q, want loopback-only binding", c.Listen)
 	}
-	if len(c.Upstreams) != 2 {
-		t.Fatalf("upstreams = %d, want 2", len(c.Upstreams))
+	if len(c.Upstreams) != 3 {
+		t.Fatalf("upstreams = %d, want 3", len(c.Upstreams))
 	}
 	if got := c.Upstreams[0]; got.Name != "opencode-go" || got.Kind != "openai" || got.URL != "https://opencode.ai/zen/go" || got.APIKeyEnv != "OPENCODE_API_KEY" {
 		t.Errorf("OpenCode Go upstream = %+v", got)
 	}
-	if got := c.Upstreams[1]; got.Name != "local" || got.Kind != "ollama" {
+	if got := c.Upstreams[1]; got.Name != "xai" || got.OAuth == nil || got.OAuth.Provider != "xai" || got.APIKeyEnv != "" {
+		t.Errorf("xai upstream = %+v, want oauth-only", got)
+	}
+	if got := c.Upstreams[2]; got.Name != "local" || got.Kind != "ollama" {
 		t.Errorf("ollama upstream = %+v", got)
+	}
+	for i, want := range []bool{false, true, false} {
+		if got := c.serves(i, "grok-4.7"); got != want {
+			t.Errorf("%s serves grok-4.7 = %v, want %v", c.Upstreams[i].Name, got, want)
+		}
 	}
 	for _, model := range []string{"kimi-k2.7-code", "glm-5.3-flash"} {
 		if got := c.Upstreams[0].Models[model]; got != model {
 			t.Errorf("OpenCode Go mapping %q = %q, want identity mapping", model, got)
 		}
-		if got := c.Upstreams[1].Models[model]; got != "qwen3-coder:30b" {
+		if got := c.Upstreams[1].Models[model]; got != "grok-4.7" {
+			t.Errorf("xai failover mapping %q = %q, want grok-4.7", model, got)
+		}
+		if got := c.Upstreams[2].Models[model]; got != "qwen3-coder:30b" {
 			t.Errorf("Ollama mapping %q = %q, want qwen3-coder:30b", model, got)
 		}
 	}
@@ -532,5 +543,40 @@ func TestFailoverStreaming(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	if !strings.Contains(string(body), `"backup"`) || !strings.Contains(string(body), "data: [DONE]") {
 		t.Fatalf("stream = %q, want chunks from backup ending in [DONE]", body)
+	}
+}
+
+// A model mapped by some upstream goes only to upstreams that map it; any
+// other model goes everywhere, so alias-only and empty maps keep working.
+func TestConfigServes(t *testing.T) {
+	fleet := &Config{Upstreams: []Upstream{
+		{Name: "opencode-go", Models: map[string]string{"kimi": "kimi"}},
+		{Name: "xai", Models: map[string]string{"grok": "grok", "kimi": "grok"}},
+		{Name: "local", Models: map[string]string{"kimi": "qwen"}},
+	}}
+	aliases := &Config{Upstreams: []Upstream{
+		{Name: "openai"},
+		{Name: "anthropic", Models: map[string]string{"gpt-4o": "claude-sonnet-5"}},
+	}}
+	for _, tc := range []struct {
+		name  string
+		cfg   *Config
+		model string
+		want  []bool
+	}{
+		{"claimed model skips upstreams that do not map it", fleet, "grok", []bool{false, true, false}},
+		{"failover order follows the maps", fleet, "kimi", []bool{true, true, true}},
+		{"unmapped model passes through everywhere", fleet, "deepseek", []bool{true, true, true}},
+		{"no model is never filtered", fleet, "", []bool{true, true, true}},
+		{"empty map accepts a model another upstream aliases", aliases, "gpt-4o", []bool{true, true}},
+		{"alias target is not a claim", aliases, "claude-sonnet-5", []bool{true, true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for i, want := range tc.want {
+				if got := tc.cfg.serves(i, tc.model); got != want {
+					t.Errorf("%s serves %q = %v, want %v", tc.cfg.Upstreams[i].Name, tc.model, got, want)
+				}
+			}
+		})
 	}
 }

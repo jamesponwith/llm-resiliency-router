@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -79,6 +80,56 @@ func TestTelemetryEndpoints(t *testing.T) {
 	hb, _ := io.ReadAll(hresp.Body)
 	if hresp.StatusCode != 200 || !strings.Contains(string(hb), "<title>llm-resiliency-router</title>") {
 		t.Errorf("/status = %d, want the status page", hresp.StatusCode)
+	}
+}
+
+func TestStatusReachabilityDoesNotChangeCellState(t *testing.T) {
+	live := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer live.Close()
+	closed, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedAddr := closed.Addr().String()
+	closed.Close()
+
+	cfg := &Config{
+		Mode: "action",
+		Upstreams: []Upstream{
+			{Name: "opencode-go", Kind: "openai", URL: live.URL, Models: map[string]string{"glm-5.3-flash": "glm-5.3-flash"}},
+			{Name: "local", Kind: "ollama", URL: "http://" + closedAddr, Models: map[string]string{"kimi-k2.7-code": "qwen3-coder:30b"}},
+		},
+		Health: testHealth(),
+	}
+	srv := httptest.NewServer(handler(cfg))
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/status.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var st struct {
+		Upstreams []struct {
+			Name      string   `json:"name"`
+			State     string   `json:"state"`
+			Reachable bool     `json:"reachable"`
+			Models    []string `json:"models"`
+		} `json:"upstreams"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Upstreams) != 2 {
+		t.Fatalf("upstreams = %+v, want primary and fallback", st.Upstreams)
+	}
+	if st.Upstreams[0].State != "healthy" || !st.Upstreams[0].Reachable || st.Upstreams[0].Models[0] != "glm-5.3-flash" {
+		t.Errorf("primary = %+v, want healthy, reachable, and its model alias", st.Upstreams[0])
+	}
+	if st.Upstreams[1].State != "healthy" || st.Upstreams[1].Reachable {
+		t.Errorf("fallback = %+v, want a healthy cell that is not reachable", st.Upstreams[1])
 	}
 }
 

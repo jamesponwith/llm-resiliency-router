@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/jamesponwith/llm-resiliency-router/chaos"
@@ -28,7 +29,29 @@ type Upstream struct {
 	Kind      string            `yaml:"kind"` // openai | anthropic | ollama ("" = openai)
 	URL       string            `yaml:"url"`
 	APIKeyEnv string            `yaml:"api_key_env"`
+	OAuth     *OAuth            `yaml:"oauth,omitempty"`
 	Models    map[string]string `yaml:"models"` // requested-model → provider-model
+}
+
+// serves reports whether upstream i can take a requested model. A model some
+// upstream maps is "claimed": it goes only to upstreams that map it, in config
+// order, so grok skips OpenCode Go and a kimi→grok entry puts xAI in kimi's
+// failover chain. Unclaimed models, and upstreams with no map, pass through
+// unchanged, so alias-only and older configs keep working.
+func (c *Config) serves(i int, model string) bool {
+	u := c.Upstreams[i]
+	if model == "" || len(u.Models) == 0 {
+		return true
+	}
+	if _, ok := u.Models[model]; ok {
+		return true
+	}
+	for _, o := range c.Upstreams {
+		if _, ok := o.Models[model]; ok {
+			return false
+		}
+	}
+	return true
 }
 
 type HealthConfig struct {
@@ -105,14 +128,17 @@ func loadConfig(path string) (*Config, error) {
 // router is the shared state behind the HTTP handler and the canary loop:
 // one health cell per upstream, the decision log, and the upstream client.
 type router struct {
-	cfg    *Config
-	cells  []*Cell
-	checks []canaryCheck
-	dlog   *decisionLog
-	client *http.Client
-	learn  bool
-	m      *metrics
-	promh  http.Handler
+	cfg     *Config
+	cells   []*Cell
+	checks  []canaryCheck
+	dlog    *decisionLog
+	client  *http.Client
+	learn   bool
+	m       *metrics
+	promh   http.Handler
+	reachMu sync.Mutex
+	reachAt time.Time
+	reachOK []bool
 }
 
 func handler(c *Config) http.Handler { return newRouter(c) }
@@ -147,8 +173,11 @@ func newRouter(c *Config) *router {
 // nextAllowed returns the first upstream index >= start whose cell admits
 // traffic, or -1. Allow may consume that cell's half-open probe slot, so
 // callers must actually send to the returned index.
-func (rt *router) nextAllowed(start int) int {
+func (rt *router) nextAllowed(start int, model string) int {
 	for j := start; j < len(rt.cfg.Upstreams); j++ {
+		if !rt.cfg.serves(j, model) {
+			continue
+		}
 		if rt.cells[j].Allow() {
 			return j
 		}
@@ -206,6 +235,10 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	for i := 0; i < len(c.Upstreams); i++ {
 		u, cell := c.Upstreams[i], rt.cells[i]
+		if !c.serves(i, meta.Model) {
+			events = append(events, "skip:"+u.Name+"(model)")
+			continue
+		}
 		if !rt.learn && !cell.Allow() {
 			events = append(events, "skip:"+u.Name+"("+cell.State().String()+")")
 			continue
@@ -216,7 +249,7 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		if !rt.learn && rt.cfg.HedgeAfter > 0 {
-			if j := rt.nextAllowed(i + 1); j >= 0 {
+			if j := rt.nextAllowed(i+1, meta.Model); j >= 0 {
 				res, fired := rt.hedged(r, body, meta, i, j)
 				if fired {
 					events = append(events, "hedge_fired:"+c.Upstreams[j].Name)
