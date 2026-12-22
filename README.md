@@ -37,6 +37,14 @@ client (any OpenAI SDK, base_url → the router)
 go run . -config config.yaml   # defaults to ollama on localhost:11434
 ```
 
+The router has no authentication and holds your provider credentials, so it
+listens on `127.0.0.1:8484` — this machine only. To serve other machines or a
+container's published port, set `listen: :8484` explicitly and put it behind
+something that authenticates (a reverse proxy, a tailnet ACL); the router logs a
+warning at startup when it is reachable beyond the host. Before
+[ADR 0004](docs/adr/0004-loopback-by-default.md) the default was `:8484`; a
+deployment that relied on that must now say so in its config.
+
 Or grab a release binary: `./deploy.sh` fetches the latest
 [GitHub Release](https://github.com/jamesponwith/llm-resiliency-router/releases)
 for this platform into `/usr/local/bin` (set `DEPLOY_DIR` to override) and

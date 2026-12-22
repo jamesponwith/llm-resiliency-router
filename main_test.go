@@ -24,12 +24,12 @@ func TestLoadConfig(t *testing.T) {
 		wantErr    bool
 		wantListen string
 	}{
-		{"valid with default listen", "upstreams:\n  - name: x\n    url: http://localhost:1\n", false, ":8484"},
+		{"default listen is loopback", "upstreams:\n  - name: x\n    url: http://localhost:1\n", false, "127.0.0.1:8484"},
 		{"explicit listen", "listen: :9000\nupstreams:\n  - name: x\n    url: http://localhost:1\n", false, ":9000"},
 		{"no upstreams", "listen: :9000\n", true, ""},
 		{"missing scheme", "upstreams:\n  - name: x\n    url: localhost:1\n", true, ""},
 		{"unknown kind", "upstreams:\n  - name: x\n    kind: bard\n", true, ""},
-		{"kind implies url", "upstreams:\n  - name: x\n    kind: ollama\n", false, ":8484"},
+		{"kind implies url", "upstreams:\n  - name: x\n    kind: ollama\n", false, "127.0.0.1:8484"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -45,6 +45,25 @@ func TestLoadConfig(t *testing.T) {
 				t.Errorf("Listen = %q, want %q", c.Listen, tt.wantListen)
 			}
 		})
+	}
+}
+
+// Anyone who can reach the listener spends the configured credentials, so
+// binding beyond this host must be noticed.
+func TestExposed(t *testing.T) {
+	for listen, want := range map[string]bool{
+		"127.0.0.1:8484": false,
+		"localhost:8484": false,
+		"[::1]:8484":     false,
+		":8484":          true,
+		"0.0.0.0:8484":   true,
+		"[::]:8484":      true,
+		"192.168.1.5:80": true,
+		"router.lan:80":  true,
+	} {
+		if got := exposed(listen); got != want {
+			t.Errorf("exposed(%q) = %v, want %v", listen, got, want)
+		}
 	}
 }
 

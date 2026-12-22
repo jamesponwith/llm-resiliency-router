@@ -20,7 +20,8 @@ production traffic-shifting experience; this makes that experience legible in an
 
 ## Non-goals (v1)
 
-- Auth, multi-user, rate limiting, billing — it runs in a trusted personal environment.
+- Auth, multi-user, rate limiting, billing — it runs in a trusted personal environment. The
+  trust boundary is the host: it binds loopback by default and warns when told otherwise (ADR 0004).
 - Response caching, semantic caching.
 - Kubernetes operator / horizontal scale — single binary, single host.
 - Supporting every provider — three adapters prove the abstraction.
@@ -80,7 +81,7 @@ client (any OpenAI SDK)
 
 ```yaml
 mode: learn                # learn | action
-listen: :8484
+listen: 127.0.0.1:8484     # loopback by default (ADR 0004)
 upstreams:
   - name: anthropic
     kind: anthropic
