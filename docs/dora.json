@@ -1,29 +1,29 @@
 {
   "agent": {
     "autonomous_prs": {
-      "clean_rate": 1,
+      "clean_rate": 0.6,
       "measurable": true,
-      "merged_without_further_commits": 2,
+      "merged_without_further_commits": 3,
       "note": "counts bead/* PRs with no commits after opening, by any author — not a measure of human intervention",
-      "opened": 2
+      "opened": 5
     },
     "final_gate_pass": {
-      "green": 22,
+      "green": 26,
       "measurable": true,
       "note": "state of checks at merge, not the first attempt: /check-runs returns filter=latest, so a failed-then-rerun PR counts as green. Structurally near 1.0 — do not read it as first-pass.",
       "rate": 1,
-      "total": 22
+      "total": 26
     },
     "review_round_trips": {
       "measurable": false,
       "median": 0,
-      "samples": 22,
+      "samples": 26,
       "why": "review happens locally (ADR 0002/0013); GitHub review events do not exist in this workflow"
     },
     "rework_commits_after_open": {
       "measurable": false,
       "median": 0,
-      "samples": 22,
+      "samples": 26,
       "why": "squash-merge workflow: commit dates precede PR creation, so this is structurally 0"
     }
   },
@@ -43,7 +43,7 @@
     "source": "releases",
     "total": 1
   },
-  "generated_at": "2026-12-21T14:19:43Z",
+  "generated_at": "2026-12-28T15:39:36Z",
   "lead_time_hours": {
     "median": 0,
     "samples": 0
