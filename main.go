@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -91,7 +92,7 @@ func loadConfig(path string) (*Config, error) {
 	if c.Mode != "learn" && c.Mode != "action" {
 		return nil, fmt.Errorf("%s: mode must be learn or action, got %q", path, c.Mode)
 	}
-	c.Listen = cmp.Or(c.Listen, ":8484")
+	c.Listen = cmp.Or(c.Listen, "127.0.0.1:8484") // ADR 0004: exposure is opt-in
 	c.DecisionLog = cmp.Or(c.DecisionLog, "decisions.jsonl")
 	c.Health.EjectAfter = cmp.Or(c.Health.EjectAfter, 3)
 	c.Health.Window = cmp.Or(c.Health.Window, Duration(60*time.Second))
@@ -338,6 +339,19 @@ func (rt *router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	logDec("", http.StatusBadGateway)
 }
 
+// exposed reports whether listen accepts connections from beyond this host.
+func exposed(listen string) bool {
+	host, _, err := net.SplitHostPort(listen)
+	if err != nil {
+		return true
+	}
+	if host == "localhost" {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip == nil || !ip.IsLoopback()
+}
+
 func main() {
 	cfgPath := flag.String("config", "config.yaml", "path to config file")
 	flag.Parse()
@@ -345,6 +359,10 @@ func main() {
 	if err != nil {
 		slog.Error("config", "err", err)
 		os.Exit(1)
+	}
+	if exposed(cfg.Listen) {
+		slog.Warn("listening beyond this host with no authentication: anyone who can reach it spends the configured provider credentials (ADR 0004)",
+			"addr", cfg.Listen)
 	}
 	slog.Info("listening", "addr", cfg.Listen, "mode", cfg.Mode,
 		"upstreams", len(cfg.Upstreams), "first", cfg.Upstreams[0].Name)
